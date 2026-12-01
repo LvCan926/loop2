@@ -36,7 +36,7 @@ opd_chunk_size = 32                 # 减小词表 softmax 分块以降低 80GB 
 
 [schedule]
 rounds = 3
-rl_steps = 30
+rl_steps = 20
 opd_steps = 4
 run_final_opd = true
 
@@ -74,7 +74,7 @@ chunk_sizes = [512, 1024, 2048, 4096, 8192]
 
 [eval]
 enabled = true
-interval = 30
+interval = 20
 group_size = 2
 max_completion_tokens = 32768
 vllm_max_model_len = 36864

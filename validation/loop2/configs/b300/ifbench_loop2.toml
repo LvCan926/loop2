@@ -30,8 +30,8 @@ opd_vllm_gpu_memory_utilization = 0.85
 opd_chunk_size = 64
 
 [schedule]
-rounds = 3                          # 3 轮交替 (共 90 RL steps = 3 × 30)
-rl_steps = 30                       # 每轮先攒足深层增量再做 OPD
+rounds = 3                          # 3 轮交替 (共 60 RL steps = 3 × 20, batch=256)
+rl_steps = 20                       # 每轮先攒足深层增量再做 OPD
 opd_steps = 4                       # 每轮真实 on-policy 残差 OPD 步数
 run_final_opd = true                # 最后一轮 RL 结束后也跑一次 OPD
 
@@ -69,7 +69,7 @@ chunk_sizes = [512, 1024, 2048, 4096, 8192]
 
 [eval]
 enabled = true                      # 每轮 RL 节点自动运行在线官方 IFBench 300 评测
-interval = 30                       # 对齐 rl_steps (Step 30 / 60 / 90)
+interval = 20                       # 对齐 rl_steps (Step 20 / 40 / 60)
 group_size = 2                      # avg@2 (600 rollouts) 显著降低评测方差
 max_completion_tokens = 32768       # 32k 评测上限 (截断率 <1%)
 vllm_max_model_len = 36864          # vLLM 上下文长度
