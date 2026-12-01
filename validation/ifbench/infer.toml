@@ -1,0 +1,17 @@
+router = "None"
+
+[server]
+host = "127.0.0.1"
+port = 18943
+
+[vllm]
+tokenizer = "/home/can.lv/prime-rl-loop2/validation/assets/dory-tokenizer"
+data_parallel_size = 8
+data_parallel_size_local = 8
+enable_flashinfer_autotune = false
+enable_prefix_caching = true
+enforce_eager = false
+gpu_memory_utilization = 0.85
+max_model_len = 36864
+max_num_seqs = 64
+max_num_batched_tokens = 16384

@@ -652,6 +652,10 @@ def inject_prime_lm_head(
 
     logger = get_logger()
 
+    if getattr(model, "preserve_lm_head", False):
+        _patch_model_forward(model)
+        return
+
     # Replace the lm_head with the appropriate wrapper, keeping a final-logit softcap the model's own head applies
     old_lm_head = model.lm_head
     softcap = getattr(old_lm_head, "softcap", None)

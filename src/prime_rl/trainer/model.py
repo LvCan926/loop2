@@ -64,7 +64,6 @@ from prime_rl.trainer.models.glm_moe_dsa.sparse_mla_attention import Indexer
 from prime_rl.trainer.models.layers.fp8_linear import replace_linear_with_fp8_blockwise_linear
 from prime_rl.trainer.models.layers.lm_head import TokenSupport, inject_prime_lm_head
 from prime_rl.trainer.models.layers.moe import MoE
-from prime_rl.trainer.models.layers.mxfp8_linear import replace_linear_with_mxfp8_linear
 from prime_rl.trainer.models.layers.ngram import NGramTable
 from prime_rl.trainer.models.qwen3_8_flash_next.indexer import SparseAttentionIndexer
 from prime_rl.trainer.moe_runtime import configure_moe_runtime
@@ -331,7 +330,9 @@ def get_expert_load_stats(tokens_per_expert: Tensor, group: dist.ProcessGroup) -
     return {name: value.item() for name, value in compute_expert_load_stats(tokens_per_expert).items()}
 
 
-def get_model(config: ModelConfig, dtype: torch.dtype = torch.bfloat16) -> nn.Module:
+def get_model(
+    config: ModelConfig, dtype: torch.dtype = torch.bfloat16, *, metadata_only: bool = False
+) -> nn.Module:
     logger = get_logger()
     logger.debug(
         f"Loading model config (name={config.name}, attn={config.attn}, trust_remote_code={config.trust_remote_code})"
@@ -344,6 +345,16 @@ def get_model(config: ModelConfig, dtype: torch.dtype = torch.bfloat16) -> nn.Mo
         ),
     )
     model_config.use_cache = False
+
+    if model_config.model_type == "dory":
+        if metadata_only:
+            # The orchestrator constructs a meta model with an arbitrary flash
+            # backend to count FLOPs.
+            model_config._attn_implementation = "sdpa"
+        if model_config._attn_implementation not in ("sdpa", "flash_attention_4", "dory_fast") or config.cp != 1 or config.ep not in (1, "auto") or config.vlm is not None:
+            raise ValueError("Dory requires sdpa or flash_attention_4, cp=1, ep=1, and a text-only model")
+        if config.init.type == "scratch":
+            raise ValueError("Dory requires pretrained weights")
 
     if config.vlm is not None:
         logger.info(f"Detected vision-language model: {config.name}")
@@ -976,6 +987,8 @@ def apply_quantization(model: nn.Module, config: ModelConfig) -> None:
             raise ValueError(
                 f"MXFP8 quantization requires Blackwell (SM100+), but device is SM{capability[0]}{capability[1]}."
             )
+        from prime_rl.trainer.models.layers.mxfp8_linear import replace_linear_with_mxfp8_linear
+
         replace_linear_with_mxfp8_linear(model, recipe=quant.recipe, ignore_modules=ignore_modules)
 
 

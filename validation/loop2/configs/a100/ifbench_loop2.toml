@@ -1,0 +1,77 @@
+# ==============================================================================
+# Loop² 统一实验配置 — A100 Profile (8 × A100 80GB, sm80 Ampere)
+#
+# 用法:
+#   uv run --no-sync python validation/loop2/run_loop2.py /path/to/output \
+#       --config validation/loop2/configs/a100/ifbench_loop2.toml
+#
+# 注意:
+#   - A100 不支持 Blackwell sm100 FA4，已自动切为 attn = "sdpa"。
+#   - 80GB 显存下改为 4 推理 + 4 训练，且降低 vLLM 显存占用与 OPD chunk_size。
+#   - 迁到 A100 机器时，请按实际挂载路径核对 [experiment] 中的模型与数据路径。
+# ==============================================================================
+
+[experiment]
+name = "ifbench-loop2"
+base_model = "/home/can.lv/prime-rl-loop2/validation/assets/dory-loop4"
+tokenizer = "/home/can.lv/prime-rl-loop2/validation/assets/dory-tokenizer"
+data_path = "/mnt/afs/can.lv/loop2-data/ifbench-pool-clean/golden_k2_train.json"
+round0_toml = "validation/ifbench/train_v2.toml"
+upward_toml = "validation/loop2/ifbench_loop2_upward.toml"
+
+[hardware]
+profile = "a100"
+attn = "sdpa"                       # Ampere sm80 使用原生 SDPA (不依赖 Blackwell FA4)
+num_infer_gpus = 4                  # 4 卡推理 + 4 卡训练均衡分摊 80GB 显存
+num_train_gpus = 4
+trainer_offload = "none"            # 若 32k seq_len 显存吃紧可改 "optimizer" (注意监控主机内存)
+vllm_gpu_memory_utilization = 0.70  # 80GB 卡给 cuda:0 上的 DualDepthScorer (~9GB) 留 ~24GB 余量
+vllm_max_num_seqs = 64
+vllm_max_num_batched_tokens = 8192
+explore_proxy_device = "cuda:0"     # 若仍吃紧可按需调整 vllm_gpu_memory_utilization 至 0.65
+opd_infer_gpus = "0,1,2,3"          # OPD 阶段 4 卡浅层 vLLM
+opd_train_gpus = "4,5,6,7"          # OPD 阶段 4 卡 DDP 训练
+opd_vllm_gpu_memory_utilization = 0.78
+opd_chunk_size = 32                 # 减小词表 softmax 分块以降低 80GB 卡峰值显存
+
+[schedule]
+rounds = 4
+rl_steps = 15
+opd_steps = 4
+run_final_opd = false
+
+[depths]
+shallow_depth = 1
+deep_depth = 4
+
+[rl]
+lr = 1e-6
+batch_size = 128
+group_size = 8
+max_completion_tokens = 16384
+max_staleness_round0 = 1
+max_staleness_upward = 0
+length_penalty_weight = 0.05
+
+[downward_opd]
+alpha = 1.0
+opd_lr = 1e-6
+opd_batch_size = 16
+opd_probe_size = 8
+opd_save_steps = ""
+
+[upward_explore]
+enabled = true
+num_normal = 6
+num_explore = 2
+threshold_xi = 0.60
+upward_lambda = 0.5
+upward_norm_mode = "per_token_mean"
+chunk_sizes = [512, 1024, 2048, 4096, 8192]
+
+[eval]
+enabled = true
+interval = 15
+group_size = 1
+max_completion_tokens = 32768
+vllm_max_model_len = 36864

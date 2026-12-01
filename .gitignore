@@ -188,3 +188,28 @@ debug_I2_zero_band
 .idea
 
 third_party/
+
+# === Loop2: ignore 115GB of runs/weights/wheels/assets under validation/ ===
+validation/*
+!validation/loop2/
+!validation/ifbench/
+!validation/science_loop2/
+!validation/tasks/
+!validation/bootstrap-runtime.sh
+!validation/README.md
+
+# Safety net: never track weights, datasets, archives, logs, checkpoints, backups
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.distcp
+*.zst
+*.tar
+*.tar.gz
+*.tar.incomplete
+*.whl
+*.log
+*.jsonl
+*.bak*

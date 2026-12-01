@@ -192,6 +192,9 @@ def trace_head(trace: vf.Trace) -> TraceHead:
     on_trainable_branch = {id(node): node for branch in trace.branches if branch.trainable for node in branch.nodes}
     output, input, subagent_output, subagent_input = length_penalty_tokens(trace)
     info = {PAYLOAD_INFO_KEY: trace.info[PAYLOAD_INFO_KEY]} if PAYLOAD_INFO_KEY in trace.info else {}
+    for key, value in trace.info.items():
+        if key.startswith("loop2_"):
+            info[key] = value
     return TraceHead(
         id=trace.id,
         task=task_head(trace.task),

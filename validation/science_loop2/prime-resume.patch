@@ -1,0 +1,27 @@
+diff --git a/packages/prime-rl-configs/src/prime_rl/configs/trainer.py b/packages/prime-rl-configs/src/prime_rl/configs/trainer.py
+--- a/packages/prime-rl-configs/src/prime_rl/configs/trainer.py
++++ b/packages/prime-rl-configs/src/prime_rl/configs/trainer.py
+@@ -862,4 +862,7 @@ class TrainerConfig(BaseTrainerConfig):
+     resume: ResumeConfig | None = None
+     """Resume training from a checkpoint. None starts from scratch; an empty block resumes from the latest checkpoint, ``resume.step`` from that step, ``resume.dir`` from an external checkpoint step directory. Without ``ckpt`` the run loads but saves no new checkpoints. The checkpoint supplies the training state; the hyperparameters and the learning rate schedule come from this config."""
+ 
++    resume_model_weights: Path | None = None
++    """Optional model-only trainer DCP to apply after resuming optimizer, scheduler and counters."""
++
+     weight_broadcast: WeightBroadcastConfig = FileSystemWeightBroadcastConfig()
+diff --git a/src/prime_rl/trainer/rl/train.py b/src/prime_rl/trainer/rl/train.py
+--- a/src/prime_rl/trainer/rl/train.py
++++ b/src/prime_rl/trainer/rl/train.py
+@@ -307,5 +307,12 @@
+     else:
+         logger.info("Starting from scratch")
+ 
++    if config.resume_model_weights is not None:
++        if checkpoint_step is None:
++            raise ValueError("resume_model_weights requires a full RL resume checkpoint")
++        if config.rollout_transport.retain:
++            raise ValueError("Overriding resumed weights requires a fresh broadcast and rollout directory")
++        ckpt_manager.load_weights(config.resume_model_weights, model, [optimizer])
++
+     # Set up the data loader (Optionally, use a fake data loader for debugging)
+     logger.info(f"Initializing data loader ({config.data})")

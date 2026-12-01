@@ -26,6 +26,7 @@ from prime_rl.orchestrator.algo.base import Algorithm
 from prime_rl.orchestrator.algo.debug import DebugAlgorithm
 from prime_rl.orchestrator.algo.echo import EchoAlgorithm
 from prime_rl.orchestrator.algo.grpo import GRPOAlgorithm
+from prime_rl.orchestrator.algo.loop2_grpo import Loop2GRPOAlgorithm
 from prime_rl.orchestrator.algo.hierarchical_grpo import HierarchicalGRPOAlgorithm
 from prime_rl.orchestrator.algo.max_rl import MaxRLAlgorithm
 from prime_rl.orchestrator.algo.opd import OPDAlgorithm
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
 # each config class's defaults are its vetted parameterization.
 ALGORITHM_CLASSES: dict[str, type[Algorithm]] = {
     "grpo": GRPOAlgorithm,
+    "loop2_grpo": Loop2GRPOAlgorithm,
     "echo": EchoAlgorithm,
     "max_rl": MaxRLAlgorithm,
     "rae": RAEAlgorithm,
@@ -73,6 +75,7 @@ __all__ = [
     "DebugAlgorithm",
     "EchoAlgorithm",
     "GRPOAlgorithm",
+    "Loop2GRPOAlgorithm",
     "HierarchicalGRPOAlgorithm",
     "MaxRLAlgorithm",
     "OPDAlgorithm",

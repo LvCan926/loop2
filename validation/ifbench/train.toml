@@ -1,0 +1,122 @@
+mode = "rl"
+max_steps = 375
+seq_len = 24576
+
+[run]
+name = "ifbench-grpo"
+
+[model]
+name = "/home/can.lv/prime-rl-loop2/validation/assets/dory-loop4"
+
+[tokenizer]
+name = "/home/can.lv/prime-rl-loop2/validation/assets/dory-tokenizer"
+
+[deployment]
+num_train_gpus = 6
+num_infer_gpus = 2
+
+[rollout_transport]
+type = "zmq"
+port = 18942
+
+[weight_broadcast]
+type = "nccl"
+
+[monitors.file]
+
+[trainer]
+warmup = false
+
+[trainer.model]
+offload = "none"
+attn = "sdpa"
+compile = "None"
+conversion_dir = "/home/can.lv/prime-rl-loop2/validation/converted-dory"
+
+[trainer.model.ac]
+mode = "full"
+freq = 1
+
+[trainer.optim]
+type = "adamw"
+lr = 1e-6
+weight_decay = 0.01
+max_norm = 1.0
+
+[orchestrator]
+batch_size = 64
+max_staleness = 0
+constant_trainer_batch_size = false
+
+[orchestrator.model.client]
+base_url = "http://127.0.0.1:18941/v1"
+
+[orchestrator.concurrency]
+max_inflight = 64
+initial_inflight = 64
+
+[orchestrator.train]
+group_size = 8
+algo.type = "grpo"
+
+[orchestrator.train.sampling]
+temperature = 1.0
+top_p = 1.0
+max_completion_tokens = 8192
+
+[[orchestrator.train.source]]
+name = "loop2-ifbench"
+curriculum.sampler.type = "standard"
+curriculum.sampler.max_passes = 1
+env.taskset.id = "loop2-ifbench"
+env.taskset.data_path = "/home/can.lv/prime-rl-loop2/validation/assets/ifbench-100/train.json"
+env.agent.harness.id = "null"
+env.agent.harness.env.PYTHONPATH = ""
+env.agent.runtime.type = "subprocess"
+
+[orchestrator.renderer]
+name = "default"
+enable_thinking = true
+
+[inference]
+router = "None"
+
+[inference.server]
+host = "127.0.0.1"
+port = 18941
+
+[inference.vllm]
+data_parallel_size = 2
+data_parallel_size_local = 2
+enable_flashinfer_autotune = false
+enable_prefix_caching = true
+enforce_eager = false
+gpu_memory_utilization = 0.85
+max_model_len = 12288
+max_num_seqs = 64
+max_num_batched_tokens = 8192
+
+[orchestrator.eval]
+interval = 25
+skip_first_step = true
+group_size = 4
+
+[orchestrator.eval.sampling]
+temperature = 1.0
+top_p = 1.0
+max_completion_tokens = 8192
+
+[[orchestrator.eval.source]]
+name = "if-rlvr-holdout"
+env.taskset.id = "loop2-ifbench-eval"
+env.taskset.rule_set = "if_rlvr"
+env.taskset.data_path = "/home/can.lv/prime-rl-loop2/validation/assets/ifbench-100/holdout.json"
+env.agent.harness.id = "null"
+env.agent.harness.env.PYTHONPATH = ""
+env.agent.runtime.type = "subprocess"
+
+[ckpt]
+keep_last = 1
+interval = 50
+keep_interval = 375
+async_save = true

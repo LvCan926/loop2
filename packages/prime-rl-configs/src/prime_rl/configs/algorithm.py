@@ -375,8 +375,44 @@ class DebugAlgoConfig(BaseAlgoConfig):
         return self
 
 
+
+class Loop2GRPOAlgoConfig(BaseAlgoConfig):
+    type: Literal["loop2_grpo"] = "loop2_grpo"
+    """Loop² Joint Policy Optimization (Section 5.2f): standard GRPO on Normal
+    rollouts plus importance-corrected reward PG on Single-intervention
+    Complementary Exploration rollouts."""
+
+    action_loss_type: ClassVar[ActionLossType] = "rl"
+
+    length_penalty: Annotated[
+        Annotated[
+            LinearLengthPenaltyConfig | LinearSubagentLengthPenaltyConfig,
+            Field(discriminator="type"),
+        ]
+        | None,
+        Live(),
+    ] = None
+    """Optional linear length penalty applied to Normal GRPO rollouts."""
+
+    length_weighted_baseline: bool = True
+    """Use length-weighted baseline on Normal GRPO rollouts."""
+
+    loss_aggregation: Literal["token", "prompt"] = "prompt"
+    """Normal-group aggregation mode ('prompt' or 'token')."""
+
+    upward_lambda: Annotated[float, Live()] = Field(0.5, ge=0.0, allow_inf_nan=False)
+    """Relative weight lambda of L_up in L_RL = L_GRPO + lambda * L_up."""
+
+    upward_norm_mode: Literal["per_token_mean", "token_sum"] = "per_token_mean"
+    """Normalization mode for L_up: 'per_token_mean' (default, length-safe) or 'token_sum' (raw Theorem III)."""
+
+    explore_proxy_url: str | None = None
+    """Optional Loop2ExploreProxy base URL (e.g. http://127.0.0.1:18944) for lookup in score_episode."""
+
+
 AlgoConfig: TypeAlias = Annotated[
     GRPOAlgoConfig
+    | Loop2GRPOAlgoConfig
     | EchoAlgoConfig
     | MaxRLAlgoConfig
     | RAEAlgoConfig

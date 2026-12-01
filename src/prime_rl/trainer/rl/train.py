@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from functools import partial
 import time
+import os
 import asyncio
 from datetime import timedelta
 from pathlib import Path
@@ -307,6 +308,13 @@ def train(config: TrainerConfig):
         ckpt_manager.load_weights(Path(config.model.name) / "trainer", model, [optimizer])
     else:
         logger.info("Starting from scratch")
+
+    if config.resume_model_weights is not None:
+        if checkpoint_step is None:
+            raise ValueError("resume_model_weights requires a full RL resume checkpoint")
+        if config.rollout_transport.retain:
+            raise ValueError("Overriding resumed weights requires a fresh broadcast and rollout directory")
+        ckpt_manager.load_weights(config.resume_model_weights, model, [optimizer])
 
     # Set up the data loader (Optionally, use a fake data loader for debugging)
     logger.info(f"Initializing data loader ({config.data})")
@@ -769,7 +777,18 @@ def train(config: TrainerConfig):
         ckpt_manager.wait_for_staging()
 
         # Update the model parameters
+        probe = os.getenv("PRIME_DORY_GRPO_PROBE")
+        if probe is not None and progress.step == start_step:
+            from prime_rl.trainer.models.dory.smoke_probe import snapshot
+
+            snapshot(model, Path(probe), "before_optimizer", progress.step)
+            torch.cuda.synchronize()
+            optimizer_start = time.perf_counter()
         optimizer.step()
+        if probe is not None and progress.step == start_step:
+            torch.cuda.synchronize()
+            optimizer_seconds = time.perf_counter() - optimizer_start
+            snapshot(model, Path(probe), "after_optimizer", progress.step, optimizer_seconds)
         optimizer.zero_grad()
 
         # Update learning rate scheduler

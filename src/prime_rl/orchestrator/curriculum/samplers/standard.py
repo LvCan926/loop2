@@ -31,8 +31,11 @@ class StandardSampler(TaskSampler):
     position, not at the same task.
     """
 
-    def __init__(self, tasks: Sequence[vf.Task] | Iterator[vf.Task]) -> None:
+    def __init__(self, tasks: Sequence[vf.Task] | Iterator[vf.Task], *, max_passes: int | None = None) -> None:
         self.tasks = tuple(tasks) if isinstance(tasks, Sequence) else None
+        self.max_passes = max_passes
+        if max_passes is not None and self.tasks is None:
+            raise ValueError("max_passes requires a finite taskset")
         if self.tasks is not None:
             if not self.tasks:
                 raise ValueError("A finite curriculum needs at least one task")
@@ -51,6 +54,9 @@ class StandardSampler(TaskSampler):
     def start_pass(self) -> None:
         """Queue the least-sampled tasks in source order: one scan of the taskset per pass."""
         lowest = min(self.counts.values())
+        if self.max_passes is not None and lowest >= self.max_passes:
+            self.remaining = deque()
+            return
         self.remaining = deque(index for index, key in enumerate(self.keys) if self.counts[key] == lowest)
 
     def __next__(self) -> vf.Task:
@@ -60,6 +66,8 @@ class StandardSampler(TaskSampler):
             return task
         if not self.remaining:
             self.start_pass()
+            if not self.remaining:
+                raise StopIteration
         index = self.remaining.popleft()
         self.counts[self.keys[index]] += 1
         return self.tasks[index]

@@ -1,0 +1,144 @@
+mode = "rl"
+max_steps = 15
+seq_len = 32768
+
+[run]
+name = "ifbench-loop2"
+
+[model]
+name = "/home/can.lv/prime-rl-loop2/validation/assets/dory-loop4"
+
+[tokenizer]
+name = "/home/can.lv/prime-rl-loop2/validation/assets/dory-tokenizer"
+
+[deployment]
+num_train_gpus = 3
+num_infer_gpus = 5
+
+[rollout_transport]
+type = "zmq"
+port = 18942
+
+[weight_broadcast]
+type = "filesystem"
+
+[monitors.file]
+
+[trainer]
+warmup = false
+
+[trainer.model]
+offload = "none"
+attn = "flash_attention_4"
+compile = "None"
+ac_offloading = "None"
+reshard_after_forward = false
+conversion_dir = "/home/can.lv/prime-rl-loop2/validation/converted-dory"
+
+[trainer.model.ac]
+mode = "full"
+freq = 1
+
+[trainer.loss]
+type = "icepop"
+ratio_low = 0.5
+ratio_high = 2.0
+adv_tau = 1.0
+score_centering = false
+
+[trainer.optim]
+type = "adamw"
+lr = 1e-6
+weight_decay = 0.01
+max_norm = 1.0
+
+[orchestrator]
+batch_size = 128
+max_staleness = 0
+constant_trainer_batch_size = true
+
+[orchestrator.model.client]
+base_url = "http://127.0.0.1:18944/v1"
+
+[orchestrator.concurrency]
+initial_inflight = 128
+max_inflight = 128
+
+[orchestrator.train]
+group_size = 8
+
+[orchestrator.train.algo]
+type = "loop2_grpo"
+loss_aggregation = "prompt"
+length_weighted_baseline = true
+upward_lambda = 0.5
+upward_norm_mode = "per_token_mean"
+explore_proxy_url = "http://127.0.0.1:18944"
+
+[orchestrator.train.algo.length_penalty]
+type = "linear"
+num_output_tokens_weight = 0.05
+num_input_tokens_weight = 0.0
+num_turns_weight = 0.0
+
+[orchestrator.train.sampling]
+temperature = 1.0
+top_p = 1.0
+max_completion_tokens = 16384
+
+[[orchestrator.train.source]]
+name = "loop2-ifbench"
+curriculum.sampler.type = "standard"
+curriculum.sampler.max_passes = 2
+env.taskset.id = "loop2-ifbench"
+env.taskset.data_path = "/mnt/afs/can.lv/loop2-data/ifbench-pool-clean/golden_k2_train.json"
+env.agent.harness.id = "null"
+env.agent.harness.env.PYTHONPATH = ""
+env.agent.runtime.type = "subprocess"
+
+[orchestrator.renderer]
+name = "default"
+enable_thinking = true
+
+[inference]
+router = "None"
+
+[inference.server]
+host = "127.0.0.1"
+port = 18941
+
+[inference.vllm]
+data_parallel_size = 5
+data_parallel_size_local = 5
+enable_flashinfer_autotune = false
+enable_prefix_caching = true
+enforce_eager = false
+gpu_memory_utilization = 0.78
+max_model_len = 36864
+max_num_seqs = 128
+max_num_batched_tokens = 16384
+
+[orchestrator.eval]
+interval = 15
+skip_first_step = false
+group_size = 1
+
+[orchestrator.eval.sampling]
+temperature = 1.0
+top_p = 1.0
+max_completion_tokens = 32768
+
+[[orchestrator.eval.source]]
+name = "ifbench-official"
+env.taskset.id = "loop2-ifbench-eval"
+env.taskset.rule_set = "ifbench"
+env.taskset.data_path = "/home/can.lv/prime-rl-loop2/validation/assets/ifbench-100/test.json"
+env.agent.harness.id = "null"
+env.agent.harness.env.PYTHONPATH = ""
+env.agent.runtime.type = "subprocess"
+
+[ckpt]
+interval = 15
+keep_last = 3
+keep_interval = 45
+async_save = true

@@ -1,0 +1,28 @@
+mode = "eval"
+group_size = 1
+
+[run]
+name = "ifbench-test"
+
+[client]
+base_url = "http://127.0.0.1:18943/v1"
+
+[concurrency]
+min_inflight = 128
+initial_inflight = 128
+max_inflight = 128
+
+[sampling]
+temperature = 1.0
+top_p = 1.0
+max_completion_tokens = 32768
+
+[monitors.file]
+
+[[source]]
+name = "ifbench-official"
+env.taskset.id = "loop2-ifbench-eval"
+env.taskset.data_path = "/home/can.lv/prime-rl-loop2/validation/assets/ifbench-100/test.json"
+env.agent.harness.id = "null"
+env.agent.harness.env.PYTHONPATH = ""
+env.agent.runtime.type = "subprocess"

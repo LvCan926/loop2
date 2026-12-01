@@ -314,7 +314,7 @@ class BatchPacker:
         model_config = ModelConfig(
             name=config.model.name, attn="flash_attention_3", trust_remote_code=config.tokenizer.trust_remote_code
         )
-        self.bin_cost = FlopCounter(get_model(model_config))
+        self.bin_cost = FlopCounter(get_model(model_config, metadata_only=True))
 
     def pack(self, samples: list[SampleRef], *, trained_version: int, min_version: int) -> list[list[MicroBatchPlan]]:
         return prepare_batch(

@@ -25,7 +25,7 @@ from prime_rl.utils.config import BaseConfig, default_output_dir
 
 # -- Shared trainer configs (used by both SFT and RL trainers) --
 
-AttnImplementation: TypeAlias = Literal["flash_attention_2", "flash_attention_3", "flash_attention_4", "auto"]
+AttnImplementation: TypeAlias = Literal["flash_attention_2", "flash_attention_3", "flash_attention_4", "sdpa", "auto"]
 DSABackend: TypeAlias = Literal["tilelang", "cudnn_flashmla"]
 
 MODULE_TARGET_SEPARATOR = "@"
@@ -861,6 +861,9 @@ class TrainerConfig(BaseTrainerConfig):
 
     resume: ResumeConfig | None = None
     """Resume training from a checkpoint. None starts from scratch; an empty block resumes from the latest checkpoint, ``resume.step`` from that step, ``resume.dir`` from an external checkpoint step directory. Without ``ckpt`` the run loads but saves no new checkpoints. The checkpoint supplies the training state; the hyperparameters and the learning rate schedule come from this config."""
+
+    resume_model_weights: Path | None = None
+    """Optional model-only trainer DCP to apply after resuming optimizer, scheduler and counters."""
 
     weight_broadcast: WeightBroadcastConfig = FileSystemWeightBroadcastConfig()
     """Transport used to broadcast updated weights from trainer to inference."""

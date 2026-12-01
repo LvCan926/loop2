@@ -37,7 +37,7 @@ class Curriculum:
         config = CurriculumConfig() if config is None else config
         self.sampler_type = config.sampler.type
         if isinstance(config.sampler, StandardSamplerConfig):
-            self.sampler: TaskSampler = StandardSampler(tasks)
+            self.sampler: TaskSampler = StandardSampler(tasks, max_passes=config.sampler.max_passes)
         elif isinstance(config.sampler, DifficultyPoolSamplerConfig):
             self.sampler = DifficultyPoolSampler(config.sampler, tasks)
         else:

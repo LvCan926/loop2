@@ -106,6 +106,10 @@ def custom_causal_lm_from_config(
     config: PretrainedConfig, *, attn_implementation: str | None = None, dtype: torch.dtype | None = None
 ) -> PreTrainedModelPrimeRL:
     """Build the model registered for the config's class, from its text config for a text-only composite config."""
+    if config.model_type == "dory":
+        from prime_rl.trainer.models.dory import DoryForCausalLM
+
+        return DoryForCausalLM.from_config(config, attn_implementation=attn_implementation, dtype=dtype)
     model_cls = _CUSTOM_CAUSAL_LM_MAPPING[type(config)]
     if type(config) in _TEXT_ONLY_COMPOSITE_CONFIGS:
         config = config.get_text_config()
@@ -114,6 +118,10 @@ def custom_causal_lm_from_config(
 
 def get_custom_causal_lm_cls(model_config: PretrainedConfig) -> type[PreTrainedModelPrimeRL]:
     """Resolve the PrimeRL model class from a possibly non-PrimeRL config instance."""
+    if model_config.model_type == "dory":
+        from prime_rl.trainer.models.dory import DoryForCausalLM
+
+        return DoryForCausalLM
     return _CUSTOM_CAUSAL_LM_BY_MODEL_TYPE[model_config.model_type]
 
 
@@ -126,7 +134,7 @@ def supports_custom_impl(model_config: PretrainedConfig) -> bool:
     Returns:
         True if the model supports custom implementation, False otherwise.
     """
-    return type(model_config) in _CUSTOM_CAUSAL_LM_MAPPING
+    return model_config.model_type == "dory" or type(model_config) in _CUSTOM_CAUSAL_LM_MAPPING
 
 
 # Mapping from HF composite VLM model_type to custom PrimeRL class.

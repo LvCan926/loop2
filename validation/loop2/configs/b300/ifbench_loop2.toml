@@ -1,0 +1,72 @@
+# ==============================================================================
+# Loop² 统一实验配置 — B300 Profile (8 × B300 275GB, sm100 Blackwell)
+#
+# 用法:
+#   uv run --no-sync python validation/loop2/run_loop2.py /path/to/output \
+#       --config validation/loop2/configs/b300/ifbench_loop2.toml
+# ==============================================================================
+
+[experiment]
+name = "ifbench-loop2"
+base_model = "/home/can.lv/prime-rl-loop2/validation/assets/dory-loop4"
+tokenizer = "/home/can.lv/prime-rl-loop2/validation/assets/dory-tokenizer"
+data_path = "/mnt/afs/can.lv/loop2-data/ifbench-pool-clean/golden_k2_train.json"
+round0_toml = "validation/ifbench/train_v2.toml"
+upward_toml = "validation/loop2/ifbench_loop2_upward.toml"
+
+[hardware]
+profile = "b300"
+attn = "flash_attention_4"          # Blackwell sm100 FA4 + FlexAttention (dory_fast)
+num_infer_gpus = 5                  # RL 阶段 vLLM 推理卡数
+num_train_gpus = 3                  # RL 阶段 FSDP 训练卡数
+trainer_offload = "none"            # B300 275GB 显存充裕，无需 offload
+vllm_gpu_memory_utilization = 0.85  # 给 cuda:0 上同驻的 DualDepthScorer (~9GB) 留足 ~60GB 余量
+vllm_max_num_seqs = 128
+vllm_max_num_batched_tokens = 16384
+explore_proxy_device = "cuda:7"     # 与 vLLM GPU 0 同卡无压力
+opd_infer_gpus = "0,1,2,3"          # OPD 阶段浅层 vLLM 卡
+opd_train_gpus = "4,5,6,7"          # OPD 阶段 4 卡 DDP 训练卡
+opd_vllm_gpu_memory_utilization = 0.85
+opd_chunk_size = 64                 # 词表分块大小
+
+[schedule]
+rounds = 4                          # 总轮次 (Round 0 纯 GRPO + Round 1..3 向上互补 RL)
+rl_steps = 15                       # 每轮 RL 步数 (总 RL 步数 = 60)
+opd_steps = 4                      # 每轮向下残差 OPD 步数 (待 0/2/4/8/12 曲线确认后可调整)
+run_final_opd = false               # 最后一轮 RL 后是否也跑一次 OPD
+
+[depths]
+shallow_depth = 1                   # 浅层循环数 d (Dory1.0-4B 实测 d=1 最佳)
+deep_depth = 4                      # 深层循环数 K
+
+[rl]
+lr = 1e-6                           # RL 学习率 (AdamW)
+batch_size = 128                    # 每步总 rollout 数 (= 每步题数 × group_size)
+group_size = 8                      # 每题总 rollout 数 (= num_normal + num_explore)
+max_completion_tokens = 16384       # RL 训练采样上限
+max_staleness_round0 = 1            # Round 0 纯 GRPO 滞后容忍
+max_staleness_upward = 0            # Round 1+ 严格在线 (Theorem III)
+length_penalty_weight = 0.05        # 仅作用于 Normal 组的线性长度惩罚 (0.0 关闭)
+
+[downward_opd]
+alpha = 1.0                         # 残差缩放系数: z_target = z_d^+ + alpha * (Δz_K - Δz_d)
+opd_lr = 1e-6                       # OPD 学习率 (实测 <=1e-6 无过冲)
+opd_batch_size = 16                 # 每步 OPD 去重 prompt 数
+opd_probe_size = 8                  # 固定探针轨迹数 (监控吸收率 / 深层漂移 / TV; 0 关闭)
+opd_save_steps = ""                 # 可选中间步存盘, 如 "2,4,8,12"
+
+[upward_explore]
+enabled = true                      # 设 false 即为 Downward-Only 消融
+num_normal = 6                      # 每题深层普通 rollout 数 N_K
+num_explore = 2                     # 每题单次干预探索 rollout 数 N_exp
+threshold_xi = 0.60                 # First-hit TV 分歧阈值 ξ
+upward_lambda = 0.5                 # 向上探索损失权重 λ
+upward_norm_mode = "per_token_mean" # "per_token_mean" | "token_sum"
+chunk_sizes = [512, 1024, 2048, 4096, 8192]
+
+[eval]
+enabled = true                      # 每轮 RL 节点自动运行在线官方 IFBench 300 评测
+interval = 15                       # 评测步数间隔
+group_size = 1                      # 在线评测采样数
+max_completion_tokens = 32768       # 32k 评测上限 (截断率 <1%)
+vllm_max_model_len = 36864          # vLLM 上下文长度

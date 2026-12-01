@@ -248,8 +248,10 @@ def rl_local(config: RLConfig):
     attempt_env = launcher_attempt_env(config_dir, log_dir)
     base_env, admin_envs = admin_token_uses(config).split(os.environ)
 
-    # Validate client port matches inference server port
-    if config.inference is not None:
+    # Validate client port matches inference server port (unless using Loop² explore proxy)
+    _algo = getattr(config.orchestrator.train, "algo", None)
+    _uses_proxy = bool(getattr(_algo, "explore_proxy_url", None))
+    if config.inference is not None and not _uses_proxy:
         parsed = urlparse(config.orchestrator.model.client.base_url)
         client_port = parsed.port
         expected_port = config.inference.server.port

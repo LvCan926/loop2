@@ -45,6 +45,7 @@ class TrainSource(Reconfigurable):
 
         self.streaming = {env.name for env in self.envs if env.num_tasks is None}
         self.env_names = [env.name for env in self.envs]
+        self.exhausted_envs: set[str] = set()
         self.envs_by_name = {env.name: env for env in self.envs}
         self.weights = [float(env.config.ratio) for env in self.envs]
         self._admitted: dict[str, int] = defaultdict(int)
@@ -58,13 +59,25 @@ class TrainSource(Reconfigurable):
         ratios = {source.resolved_name: source.ratio for source in update.config.train.source}
         self.weights = [float(ratios[name]) for name in self.env_names]
 
-    def next_task(self, *, step: int) -> TaskRequest:
+    def next_task(self, *, step: int) -> TaskRequest | None:
         # A reopened group was already counted by its sampler, and its env is fixed.
         if self.reopened:
             env_name, task, group_size = self.reopened.popleft()
         else:
-            env_name = self.rng.choices(self.env_names, weights=self.weights, k=1)[0]
-            task = next(self.curricula[env_name].sampler)
+            while len(self.exhausted_envs) < len(self.env_names):
+                weights = [
+                    0 if name in self.exhausted_envs else weight
+                    for name, weight in zip(self.env_names, self.weights, strict=True)
+                ]
+                env_name = self.rng.choices(self.env_names, weights=weights, k=1)[0]
+                try:
+                    task = next(self.curricula[env_name].sampler)
+                except StopIteration:
+                    self.exhausted_envs.add(env_name)
+                    continue
+                break
+            else:
+                return None
             group_size = self.envs_by_name[env_name].config.group_size
         group_id = str(uuid.uuid4())
         self.open_groups[group_id] = (env_name, task.key, group_size)
@@ -125,6 +138,7 @@ class TrainSource(Reconfigurable):
         if not required_fields <= set(state_dict) <= required_fields | {"open_groups"}:
             raise ValueError(f"Unexpected train-source checkpoint fields: {sorted(state_dict)}")
         env_states = state_dict["envs"]
+        self.exhausted_envs.clear()
         self.rng.setstate(state_dict["rng"])
         for name, curriculum in self.curricula.items():
             if name in env_states:

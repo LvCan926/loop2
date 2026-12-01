@@ -165,6 +165,9 @@ def raw_field(data: dict, name: str, field: FieldInfo) -> tuple[bool, Any]:
 class StandardSamplerConfig(BaseConfig):
     type: Literal["standard"] = "standard"
 
+    max_passes: int | None = Field(None, ge=1)
+    """Stop drawing from a finite taskset after this many complete passes."""
+
 
 class DifficultyPoolConfig(BaseConfig):
     threshold: float
