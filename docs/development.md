@@ -1,0 +1,163 @@
+# Development
+
+This page covers workflows for developing on `prime-rl` itself — running the test suite, contributing changes, and adding new model architectures with the small-scale tooling we use to iterate on MoE families without booting up a 100B+ run.
+
+## Table of Contents
+
+- [Test Suite](#test-suite)
+  - [Layout](#layout)
+  - [Running Tests Locally](#running-tests-locally)
+  - [CI Workflows](#ci-workflows)
+  - [Markers](#markers)
+- [Pre-Commit Hooks](#pre-commit-hooks)
+- [Adding a New Model](#adding-a-new-model)
+  - [Implement the Modeling Code](#implement-the-modeling-code)
+  - [Register a Mini Preset](#register-a-mini-preset)
+  - [Run the Smoke Test](#run-the-smoke-test)
+- [Adding a Custom VLM Implementation](#adding-a-custom-vlm-implementation)
+
+## Test Suite
+
+The test suite is split into three tiers.
+
+### Layout
+
+- **`tests/unit/`** — fast-running, hermetic tests for isolated logic: config parsing and validation, advantage / loss / scheduler / packer math, individual dataset paths, model-conversion roundtrips, etc. Tests that need a GPU are tagged with the `gpu` marker.
+- **`tests/integration/`** — full-stack RL/SFT runs on a tiny model end-to-end through inference + orchestrator + trainer.
+- **`tests/regression/`** — nightly regression suites: `test_parallel_invariance.py`, which checks that DP/CP/EP layouts train the same first step as a single GPU, and evals from `configs/eval/` compared against `baselines/eval/`.
+
+### Running Tests Locally
+
+```bash
+uv run pytest -v                                           # everything
+uv run pytest tests/unit -v                                # unit only
+uv run pytest tests/integration -v                         # integration only
+uv run pytest -v -m "not gpu"                              # CPU-only subset (mirrors CPU CI)
+uv run pytest -v -m gpu                                    # GPU-only subset
+uv run pytest tests/unit tests/integration -m tiny -v      # fast GPU subset (mirrors the Tiny (GPU) job)
+uvx modal run scripts/modal_ci.py --suite tiny             # the Tiny (GPU) job itself, on Modal
+uvx modal run scripts/modal_ci.py --suite full --group rest  # one group of the full GPU suite, on Modal
+uv run pytest tests/integration/test_reverse_text.py -vvs  # one specific scenario
+uv run playwright install --only-shell chromium            # browser for the integration dashboard smoke tests
+```
+
+### CI Workflows
+
+| Workflow | Trigger | What runs | Where |
+|---|---|---|---|
+| [`tests.yml`](https://github.com/PrimeIntellect-ai/prime-rl/blob/main/.github/workflows/tests.yml) | CPU jobs: every PR + push to `main`. `gsm8k_eval`: relevant changes in non-draft PRs, every push to `main`, manual dispatch | CPU: `pytest tests/unit -m "not gpu"`, plus a slim-wheel install check that `prime-rl-configs` imports cleanly without heavy deps (no torch / vllm / transformers / wandb / verifiers / datasets / liger / loguru in `sys.modules`). Separate hosted `gsm8k_eval` job | `ubuntu-latest` |
+| [`gpu-tiny.yml`](https://github.com/PrimeIntellect-ai/prime-rl/blob/main/.github/workflows/gpu-tiny.yml) | Every push to a non-draft PR from this repo (opened, synchronized, reopened, marked ready for review). Also manual dispatch | `Tiny (GPU)`: the fast GPU subset, `pytest tests/unit tests/integration -m tiny` (distributed invariance, offloading and checkpointing, GPU loss tests, short RL and SFT runs), split by `scripts/modal_ci.py` into test groups that run in parallel | Modal, one container per test group (2xH100 or 1xH100), started from `ubuntu-latest` |
+| [`gpu.yml`](https://github.com/PrimeIntellect-ai/prime-rl/blob/main/.github/workflows/gpu.yml) | On a PR: applying the `gpu-ci` label (Triage or higher). Also every merge to `main` and manual dispatch | `Tiny (GPU)` first, then the full GPU suite: every GPU test, `pytest tests/unit tests/integration -m gpu`, as one job per test group of `scripts/modal_ci.py` ([`gpu-full.yml`](https://github.com/PrimeIntellect-ai/prime-rl/blob/main/.github/workflows/gpu-full.yml)): one per integration test, the slowest unit test files on their own, and the rest | Modal, one container per test group (2xH100 or 1xH100), started from `ubuntu-latest` |
+| [`regression.yml`](https://github.com/PrimeIntellect-ai/prime-rl/blob/main/.github/workflows/regression.yml) | 03:00 PST daily + manual `workflow_dispatch` (`suite` picks one suite; `eval_config` picks one eval config); `eval` also on PRs that touch it | `parallel`: `tests/regression/test_parallel_invariance.py`. `eval`: every `tests/regression/configs/eval/*.toml` (gsm8k, PI-TerminalBench2.1) against Prime Inference, each compared against its baseline in `tests/regression/baselines/eval/`. Nightly and manual runs post one Slack message per config through the `SLACK_WEBHOOK_URL` secret | `eval`: `ubuntu-latest`. `parallel`: Modal (4xH100), started from `ubuntu-latest` |
+
+Every push to a non-draft PR runs the `Tiny (GPU)` job, and a newer push cancels the PR's queued or in-flight Tiny run. Draft PRs run no GPU jobs. To run the full GPU suite on a PR's current commit, apply the `gpu-ci` label (drafts included). The workflow removes the label when it starts, so re-apply it to run again after new pushes or to retry. A new label trigger cancels the PR's queued or in-flight full-suite run. The full suite starts only when its Tiny job passes, and runs one at a time across PRs and `main`, two test groups at once, so that Tiny runs keep enough GPUs: a run waits for the one in progress, and a newer waiting run replaces an older one (re-apply the label). Fork PRs cannot run GPU CI: a maintainer can push the branch to this repo and label that PR. A PR with merge conflicts cannot run it until the conflicts are resolved.
+
+### Markers
+
+Three pytest markers are declared in `pyproject.toml` (`addopts = "--strict-markers"`):
+
+- `gpu` — gate a test that needs CUDA. CPU CI uses `-m "not gpu"`; the `Full (GPU)` job runs every `gpu` test. A GPU test in a file that no group in `scripts/modal_ci.py` lists runs in the full suite's 2-GPU `rest` group, so a test file that takes minutes of its own gets a new group there, and a job in `gpu-full.yml`'s matrix.
+- `slow` — gate a test that's expensive enough you'd usually skip it locally. Deselect with `-m "not slow"`.
+- `tiny` — add a GPU test to the fast subset that the `Tiny (GPU)` job runs on Modal for every push to a non-draft PR: distributed invariance, offloading and checkpointing, the GPU loss tests, and short RL and SFT runs. `scripts/modal_ci.py` runs each test group in its own container, so the job takes as long as its slowest group, the RL run (~2.5 min). A tiny test in a file that no group lists runs in the 1-GPU group, so a test that needs 2 GPUs or minutes of its own gets a new group there. Check the test's time with `--durations=0` before marking it.
+
+## Pre-Commit Hooks
+
+Install the [pre-commit](https://pre-commit.com) hooks before your first commit so ruff check + format run on staged Python files automatically:
+
+```bash
+uv run pre-commit install
+```
+
+## Adding a New Model
+
+Bringing up a new model family is three steps: implement the modeling code, register a mini preset, and run the smoke test. The preset and smoke test let you iterate on the modeling code at ~0.5B scale on 1–2 GPUs instead of paying the cost of the full-size model — useful for catching bugs in modeling code, state-dict conversions, and pipeline integration before scaling.
+
+### Implement the Modeling Code
+
+Drop the modeling code under `src/prime_rl/trainer/models/<arch>/`, mirroring an existing family (`glm4_moe/` or `qwen3_moe/` are good starting points). A model family provides:
+
+- **Config**: a subclass of HF `PretrainedConfig`, so the `config.json` the trainer writes stays loadable by vLLM.
+- **Model**: an inner model and a `*ForCausalLM`, both subclassing `PreTrainedModelPrimeRL` (`models/base.py`, a plain `nn.Module`) and ending `__init__` with `self.post_init()`, which initializes the weights off the meta device and then ties them. The inner model returns the output dataclasses from `models/base.py`.
+- **Tying**: set `supports_tied_word_embeddings = True` on the `*ForCausalLM` if the architecture allows tying `lm_head` to the input embeddings. The config's `tie_word_embeddings` then decides whether a checkpoint ties.
+- **Init**: override `_init_weights` for parameters the default init does not cover, calling `super()._init_weights(module)` first, and `init_buffers_post_meta` for buffers no checkpoint carries.
+- **Conversion**: `conversion_chain`, `is_hf_state_dict` and `is_prime_state_dict`, which map between the HF checkpoint and the training layout.
+- **Registration**: the config class / model class pair in `_CUSTOM_CAUSAL_LM_MODELS` (`models/__init__.py`), and the config class with `AutoConfig.register`. A VLM family also registers its composite `model_type` in `_CUSTOM_VLM_MAPPING`.
+
+### Register a Mini Preset
+
+Add an entry to [`scripts/mini_moe.py`](https://github.com/PrimeIntellect-ai/prime-rl/blob/main/scripts/mini_moe.py) so the smoke-test workflow can build a ~0.5B test model in your architecture. The preset names the config class, picks small dimensions, and wires up the HF + prime-rl model classes plus a tokenizer source:
+
+```python
+ARCH_PRESETS = {
+    "glm4_moe": {
+        "config_class": Glm4MoeConfig,
+        "config_kwargs": dict(hidden_size=1024, num_hidden_layers=24, n_routed_experts=8, ...),
+        "hf_model_class": HFGlm4MoeForCausalLM,
+        "prime_model_class": PrimeRLGlm4MoeForCausalLM,
+        "tokenizer_source": "THUDM/GLM-4-9B-0414",
+    },
+    # add your arch here
+}
+```
+
+### Run the Smoke Test
+
+Build the mini model. This creates a ~543M-parameter GLM-4 MoE (1024 hidden, 24 layers, 8 experts) with random weights, copies the tokenizer from the original GLM-4 model, and verifies the HF↔prime-rl roundtrip is lossless:
+
+```bash
+uv run python scripts/mini_moe.py --arch glm4_moe --output-dir ./mini-glm-moe
+```
+
+To re-verify the roundtrip after a modeling-code change without re-creating the model:
+
+```bash
+uv run python scripts/mini_moe.py --arch glm4_moe --output-dir ./mini-glm-moe --verify-only
+```
+
+Warm up the random-weight mini model with SFT on reverse-text so KL divergence becomes meaningful in the RL phase. Loss drops from ~12 to ~2.5 — the output won't be coherent, but the distribution is non-trivial. A pre-built SFT'd checkpoint lives at [samsja/mini-glm-moe](https://huggingface.co/samsja/mini-glm-moe) if you want to skip this step:
+
+```bash
+uv run sft \
+  --model.name ./mini-glm-moe \
+  --max_steps 200 \
+  --optim.lr 1e-4 \
+  --ckpt
+```
+
+Then run the full RL stack on reverse-text:
+
+```bash
+uv run rl @ configs/ci/integration/reverse-text-moe/start.toml \
+  --model.name samsja/mini-glm-moe \
+  --inference.vllm.gpu-memory-utilization 0.7 \
+  --inference.vllm.max-model-len 2048
+```
+
+What to look for:
+
+- **No crashes.** Validates the full inference + orchestrator + trainer pipeline end-to-end.
+- **Finite, non-zero KL.** Confirms the reference distribution is meaningful.
+- **Loss reasonable.** Not NaN, not stuck.
+
+Don't expect reward to climb meaningfully in 20 steps on a random model.
+
+### Requirements for merging a new model
+
+Before merging a new model, you need to ensure the following:
+
+- The model meets the contract in [Implement the Modeling Code](#implement-the-modeling-code).
+- The small smoke test passes.
+
+In the PR that adds the new model, you also need to provide a table covering the KL mismatch across 20 steps on `math` environment with `batch_size=64`. All the entries in the table must lower than 0.015. If this is not met, the PR will not be merged (unless reasonable justification is provided). This is to ensure all our models are consistent and their implementations match the implementations in the inference framework.
+
+## Adding a Custom VLM Implementation
+
+VLM training (any run with `[model.vlm]` set, SFT or RL) is custom-implementation-only: `get_model` rejects models without a custom PrimeRL VLM class at load time. To make a new VLM family trainable, extend a custom text model with a composite VLM body. The unified dense/MoE Qwen3.5 implementation in `models/qwen3_5/` is the reference. The pieces, in dependency order:
+
+1. **Custom text model first.** The VLM body wraps a custom `*ForCausalLM` (see [Adding a New Model](#adding-a-new-model)), so the text side — including its state-dict conversion and KL-mismatch table — comes first.
+2. **Composite VLM body.** A `*VLMModel` that holds the vision encoder and custom text model, embeds tokens, runs vision, scatters image embeddings over placeholder tokens, and builds MRoPE 3D positions from `mm_token_type_ids` whenever `image_grid_thw` is given (the renderer owns the token→modality mapping; the trainer always passes plain `position_ids`, which the model uses for text-only rows). Keep the vision encoder at `model.model.visual` and the text model at `model.model.language_model`: FSDP, freezing, activation checkpointing, compile, the MoE runtime and NCCL weight broadcast find them there (`trainer/vlm.py`). The unified `*ForCausalLM` dispatches on the config: composite config → VLM path, text config → text path.
+3. **Always run the vision encoder.** Text-only micro-batches must feed the encoder dummy pixels and graft the result into the graph with zero contribution (`inputs_embeds + image_embeds.sum() * 0.0`) so FSDP/EP collectives stay symmetric across ranks when the encoder is trainable.
+4. **Packed-boundary consumption.** Samples pack into shared rows with per-document boundaries in `seq_lens`; every custom model's `forward()` declares the typed `seq_lens`/`seq_lens_are_pre_shard` parameters (the trainer passes them unconditionally) and must honor the boundaries — varlen flash `cu_seqlens`, linear-attention state resets per document, and a loud rejection on attention paths that can't (see the packed-batch guard in any modeling file). Set `supports_packed_multimodal_training` on the VLM model once packed rows are handled — RL fails loudly at startup for VLM models without it.
+5. **Registration.** Register the composite `model_type` in `_CUSTOM_VLM_MAPPING` (`models/__init__.py`) so `get_model` dispatches to the custom class. RL turns raw image refs into vision kwargs with the model class's `materialize_images(refs, processor)`; Qwen3.5 and Qwen3.8 Flash Next each define it in their `vision.py`, and a new family implements its own.
+6. **Context parallelism (optional).** CP-capable VLMs hold a `CPContext` on all modules which need to be CP-aware and shard embeds/positions inside the model after the vision merge; the trainers defer sharding to the model for every batch with images.
+7. **Validation.** Same bar as text models: the KL-mismatch table for the text path, plus an SFT run and an RL run on a real multimodal dataset (the `color-codeword` environment is the reference task).
