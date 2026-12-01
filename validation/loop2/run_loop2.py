@@ -338,6 +338,11 @@ def run_rl_block(
         cfg["inference"]["vllm"]["max_num_batched_tokens"] = args.vllm_max_num_batched_tokens
         cfg["trainer"]["optim"]["lr"] = args.rl_lr
         cfg["orchestrator"]["batch_size"] = args.rl_batch_size
+        conc = cfg["orchestrator"].setdefault("concurrency", {})
+        conc["initial_inflight"] = max(int(conc.get("initial_inflight", 128)), int(args.rl_batch_size))
+        conc["max_inflight"] = max(int(conc.get("max_inflight", 128)), int(args.rl_batch_size))
+        if args.rl_max_passes is not None:
+            cfg["orchestrator"]["train"]["source"][0].setdefault("curriculum", {}).setdefault("sampler", {})["max_passes"] = int(args.rl_max_passes)
         cfg["orchestrator"]["train"]["group_size"] = args.rl_group_size
         cfg["orchestrator"]["train"]["sampling"]["max_completion_tokens"] = args.rl_max_completion_tokens
         if args.length_penalty_weight is not None:
@@ -446,7 +451,7 @@ def run_opd_block(out: Path, round_idx: int, rl: dict, previous: dict | None, ar
     post = Path(rl["policy"])
     pre = Path(previous["policy"] if previous else (args.base_model or base_cfg["model"]["name"]))
     weights = Path(rl["rl_checkpoint"]) / "trainer"
-    opt = Path(previous["update"]) / "opd-optimizer.pt" if previous else None
+    opt = None if args.opd_reset_optimizer else (Path(previous["update"]) / "opd-optimizer.pt" if previous else None)
 
     opd_steps = 1 if args.smoke else args.opd_steps
     opd_batch_size = 4 if args.smoke else args.opd_batch_size
@@ -481,6 +486,8 @@ def run_opd_block(out: Path, round_idx: int, rl: dict, previous: dict | None, ar
             str(tokenizer.eos_token_id),
             "--sample-seed-base",
             str(round_idx * 100),
+            "--sample-max-tokens",
+            str(args.opd_sample_max_tokens),
             "--reload-step-offset",
             str(round_idx * opd_steps),
             "--rollouts-out-dir",
@@ -564,11 +571,14 @@ def parse_args(argv: list[str] | None = None):
         "max_staleness_round0": 1,
         "max_staleness": 0,
         "length_penalty_weight": 0.05,
+        "rl_max_passes": 4,
         "alpha": 1.0,
         "opd_lr": 1e-6,
         "opd_batch_size": 16,
         "opd_probe_size": 8,
         "opd_save_steps": "",
+        "opd_sample_max_tokens": 24576,
+        "opd_reset_optimizer": True,
         "upward_enabled": True,
         "num_normal": 6,
         "num_explore": 2,
@@ -629,11 +639,14 @@ def parse_args(argv: list[str] | None = None):
             "max_staleness_round0": rl_cfg.get("max_staleness_round0"),
             "max_staleness": rl_cfg.get("max_staleness_upward"),
             "length_penalty_weight": rl_cfg.get("length_penalty_weight"),
+            "rl_max_passes": rl_cfg.get("max_passes"),
             "alpha": opd_cfg.get("alpha"),
             "opd_lr": opd_cfg.get("opd_lr"),
             "opd_batch_size": opd_cfg.get("opd_batch_size"),
             "opd_probe_size": opd_cfg.get("opd_probe_size"),
             "opd_save_steps": opd_cfg.get("opd_save_steps"),
+            "opd_sample_max_tokens": opd_cfg.get("sample_max_tokens"),
+            "opd_reset_optimizer": opd_cfg.get("reset_optimizer"),
             "upward_enabled": up_cfg.get("enabled"),
             "num_normal": up_cfg.get("num_normal"),
             "num_explore": up_cfg.get("num_explore"),
@@ -677,6 +690,8 @@ def parse_args(argv: list[str] | None = None):
     p.add_argument("--opd-lr", type=float, default=defaults["opd_lr"])
     p.add_argument("--opd-probe-size", type=int, default=defaults["opd_probe_size"])
     p.add_argument("--opd-save-steps", type=str, default=defaults["opd_save_steps"])
+    p.add_argument("--opd-sample-max-tokens", type=int, default=defaults["opd_sample_max_tokens"])
+    p.add_argument("--keep-opd-optimizer", dest="opd_reset_optimizer", action="store_false", default=defaults["opd_reset_optimizer"])
     p.add_argument("--run-final-opd", action="store_true", default=defaults["run_final_opd"])
     p.add_argument("--alpha", type=float, default=defaults["alpha"])
     p.add_argument("--shallow-depth", type=int, default=defaults["shallow_depth"])
@@ -688,6 +703,7 @@ def parse_args(argv: list[str] | None = None):
     p.add_argument("--max-staleness-round0", type=int, default=defaults["max_staleness_round0"])
     p.add_argument("--max-staleness", type=int, default=defaults["max_staleness"])
     p.add_argument("--length-penalty-weight", type=float, default=defaults["length_penalty_weight"])
+    p.add_argument("--rl-max-passes", type=int, default=defaults["rl_max_passes"])
     p.add_argument("--disable-upward", dest="upward_enabled", action="store_false", default=defaults["upward_enabled"])
     p.add_argument("--num-normal", type=int, default=defaults["num_normal"])
     p.add_argument("--num-explore", type=int, default=defaults["num_explore"])
@@ -764,6 +780,7 @@ def dump_resolved_experiment(root: Path, args) -> None:
             "max_staleness_round0": args.max_staleness_round0,
             "max_staleness_upward": args.max_staleness,
             "length_penalty_weight": args.length_penalty_weight,
+            "max_passes": args.rl_max_passes,
         },
         "downward_opd": {
             "alpha": args.alpha,
@@ -771,6 +788,8 @@ def dump_resolved_experiment(root: Path, args) -> None:
             "opd_batch_size": args.opd_batch_size,
             "opd_probe_size": args.opd_probe_size,
             "opd_save_steps": args.opd_save_steps,
+            "sample_max_tokens": args.opd_sample_max_tokens,
+            "reset_optimizer": args.opd_reset_optimizer,
         },
         "upward_explore": {
             "enabled": args.upward_enabled,
